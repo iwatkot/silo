@@ -48,7 +48,7 @@ A collection is metadata + a mod list + optional savegame binding. Extends the e
       "source": "github",            // preferred source for this mod
       "sourceUrl": "https://github.com/.../releases/tag/v1.0.2.9",
       "manifestHash": "9fea10cd…",   // canonical hash (provenance), when known
-      "installable": true            // false → importer opens the page (ModHub)
+      "installable": true            // official ModHub and direct sources are supported
     }
     // …
   ]
@@ -119,8 +119,9 @@ competitor can follow — it rides the same cross-source hash DB that is the moa
 ## Caveats to message honestly
 
 - **"Private" = unlisted link, not auth-gated** (v1). Say so.
-- **ModHub mods = guided import**, not one-click (their CDNs gate downloads). GitHub-source
-  collections are the frictionless ones — worth nudging authors toward GitHub releases.
+- **Official ModHub and GitHub release mods install directly.** Silo resolves ModHub's current
+  GIANTS CDN link from the official page and supplies the required page referrer. Sources using
+  third-party gated hosts remain guided imports that open the original listing.
 - **Version drift:** a collection pins versions; a ModHub latest-only source may no longer
   serve the pinned build → provenance correctly reports "the pinned version is gone" (not a bug).
   GitHub release assets persist, so GitHub-source collections age best.

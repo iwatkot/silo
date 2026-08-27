@@ -5,7 +5,7 @@ import { catalogImage } from "./api";
 
 // Source-CDN hosts that gate hotlinking behind a Referer a browser <img> can't set —
 // these must go through the Rust proxy (which adds the referer and disk-caches).
-const REFERER_GATED = /(?:giants-software\.com|farming-simulator\.com|githubusercontent\.com|github\.com)/i;
+const REFERER_GATED = /(?:giants-software\.com|farming-simulator\.com|githubusercontent\.com|github\.com|kingmods\.net)/i;
 
 // Image loading. SiloAPI now caches most catalog images server-side and hands back an
 // `imageUrl` on its own host (referer-free, HTTP-cacheable) — those load DIRECTLY as a
@@ -42,8 +42,8 @@ export const label = (s: string): string => SOURCE_LABEL[s] ?? s;
 
 /** Why a source can't be installed directly — shown on hover and in the drawer. */
 export function gatedReason(source: string): string {
-  if (source === "modhub")
-    return "ModHub blocks downloads from outside its website, so Silo can't install this for you. Opens the mod page.";
+  if (source === "kingmods")
+    return "KingMods commonly uses third-party download hosts, so Silo opens the listing instead of bypassing their download flow.";
   return "This source doesn't allow direct downloads. Opens the mod page.";
 }
 

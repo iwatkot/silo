@@ -67,7 +67,7 @@ pub struct CollectionMod {
     /// Canonical provenance hash (cross-source), when known — the trust field on import.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub manifest_hash: Option<String>,
-    /// Whether a direct in-app install is possible; `false`/absent → the importer opens the page.
+    /// Whether an in-app install is possible; official ModHub and direct sources are supported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub installable: Option<bool>,
     /// SiloAPI mod id, to skip a lookup on resolve.

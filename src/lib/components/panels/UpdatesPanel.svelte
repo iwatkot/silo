@@ -43,8 +43,10 @@
           </div>
           <div class="hz-detail">{r.current} → <b class="up-new">{r.latest}</b></div>
         </div>
-        {#if r.assetUrl}
-          <button class="sg-make" onclick={() => onInstall(r)} disabled={!!busy}>Install</button>
+        {#if r.assetUrl || (r.catalogId && r.source) || r.sourceUrl}
+          <button class="sg-make" onclick={() => onInstall(r)} disabled={!!busy}>
+            {r.source === "kingmods" ? "Open page" : "Install"}
+          </button>
         {/if}
       </div>
     </div>

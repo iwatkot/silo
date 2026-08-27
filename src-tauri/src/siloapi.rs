@@ -123,9 +123,9 @@ pub struct BrowsePage {
     pub total: u64,
 }
 
-/// One place a mod can be got from, as the API reports it. The API decides
-/// `installable` (ModHub's CDN 403s hotlinked GETs), so the
-/// client never re-derives that policy — it just renders a button per source.
+/// One place a mod can be got from, as the API reports it. The client can additionally
+/// make an official ModHub source installable because it resolves the current CDN URL
+/// from the source page and sends the page as the CDN request's Referer.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModSource {
@@ -249,8 +249,12 @@ pub fn browse(
     let fetch = |u: &str| -> Result<BrowsePage, String> {
         let resp = get(u)?;
         let parsed: BrowseResponse = resp.into_json().map_err(|e| e.to_string())?;
+        let mut mods = parsed.mods;
+        for item in &mut mods {
+            enable_client_install_sources(item);
+        }
         Ok(BrowsePage {
-            mods: parsed.mods,
+            mods,
             total: parsed.total,
         })
     };
@@ -306,7 +310,20 @@ pub fn stats(base: &str) -> Result<Stats, String> {
 /// left the drawer showing "rating not synced" while the grid card had it.
 pub fn detail(base: &str, id: &str) -> Result<BrowseMod, String> {
     let resp = get(&format!("{}/mods/{}", base.trim_end_matches('/'), id))?;
-    resp.into_json().map_err(|e| e.to_string())
+    let mut detail: BrowseMod = resp.into_json().map_err(|e| e.to_string())?;
+    enable_client_install_sources(&mut detail);
+    Ok(detail)
+}
+
+/// SiloAPI intentionally doesn't expose a ModHub CDN URL. The desktop client can still
+/// install from the official page without any server-side mirror, so advertise that local
+/// capability to the existing source-button UI.
+pub fn enable_client_install_sources(detail: &mut BrowseMod) {
+    for source in &mut detail.sources {
+        if source.source.eq_ignore_ascii_case("modhub") {
+            source.installable = true;
+        }
+    }
 }
 
 /// One entry in a canonical content manifest.
@@ -364,6 +381,7 @@ pub struct ResolvedDownload {
     pub url: String,
     pub filename: String,
     pub expected_sha256: Option<String>,
+    pub referer: Option<String>,
 }
 
 pub fn resolve_download(
@@ -373,7 +391,9 @@ pub fn resolve_download(
 ) -> Result<ResolvedDownload, String> {
     let detail = detail(base, id)?;
 
-    let usable = |s: &&ModSource| s.installable && s.download_url.is_some();
+    let usable = |s: &&ModSource| {
+        (s.installable && s.download_url.is_some()) || s.source.eq_ignore_ascii_case("modhub")
+    };
     let pick =
         match want {
             Some(name) => detail
@@ -395,10 +415,17 @@ pub fn resolve_download(
             })?,
         };
 
-    let url = pick
-        .download_url
-        .clone()
-        .ok_or_else(|| "That source has no download URL".to_string())?;
+    let (url, referer) = if pick.source.eq_ignore_ascii_case("modhub") {
+        let page = pick.source_url.clone();
+        (resolve_modhub_download(&page)?, Some(page))
+    } else {
+        (
+            pick.download_url
+                .clone()
+                .ok_or_else(|| "That source has no download URL".to_string())?,
+            None,
+        )
+    };
     let filename = filename_from_url(&url)
         .ok_or_else(|| "Could not derive a .zip filename from the download URL".to_string())?;
 
@@ -419,7 +446,55 @@ pub fn resolve_download(
         url,
         filename,
         expected_sha256,
+        referer,
     })
+}
+
+/// Read an official ModHub page and select its canonical GIANTS-hosted zip. The strict
+/// host/path checks keep a compromised catalog record from turning the Referer-enabled
+/// downloader into an arbitrary fetcher.
+fn resolve_modhub_download(page_url: &str) -> Result<String, String> {
+    let page = url::Url::parse(page_url).map_err(|_| "Invalid ModHub page URL".to_string())?;
+    let page_host = page.host_str().unwrap_or("").to_ascii_lowercase();
+    if page.scheme() != "https"
+        || !matches!(
+            page_host.as_str(),
+            "farming-simulator.com" | "www.farming-simulator.com"
+        )
+        || page.path() != "/mod.php"
+    {
+        return Err("Refusing a non-official ModHub page URL".to_string());
+    }
+    crate::net::validate_outbound_url(page.as_str(), false)?;
+    let html = ureq::get(page.as_str())
+        .set("User-Agent", UA)
+        .set("Accept", "text/html,application/xhtml+xml")
+        .call()
+        .map_err(|e| format!("Could not open the ModHub page: {e}"))?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    let doc = scraper::Html::parse_document(&html);
+    let links = scraper::Selector::parse("a[href]")
+        .map_err(|_| "Could not initialize the ModHub page parser".to_string())?;
+    doc.select(&links)
+        .filter_map(|a| a.value().attr("href"))
+        .find_map(|href| {
+            let candidate = page.join(href).ok()?;
+            if is_modhub_zip(&candidate) {
+                Some(candidate.to_string())
+            } else {
+                None
+            }
+        })
+        .ok_or_else(|| "The ModHub page does not contain an official .zip download".to_string())
+}
+
+fn is_modhub_zip(url: &url::Url) -> bool {
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    url.scheme() == "https"
+        && (host == "giants-software.com" || host.ends_with(".giants-software.com"))
+        && url.path().starts_with("/modHub/storage/")
+        && url.path().to_ascii_lowercase().ends_with(".zip")
 }
 
 /// Last path segment if it looks like a .zip.
@@ -454,7 +529,7 @@ fn urlencode(s: &str) -> String {
 }
 
 /// Download a resolved .zip to `dest`, streaming so the caller can report progress.
-/// Validates PK magic, caps at 500 MB, writes to a `.part` file then renames on
+/// Validates PK magic, caps at 4 GB, writes to a `.part` file then renames on
 /// success (so a failed download never leaves a half-written mod). `on_progress` is
 /// called with (bytes_done, total_bytes) — total is None when the server omits
 /// Content-Length. Kept Tauri-agnostic; the command layer turns it into events.
@@ -462,16 +537,19 @@ pub fn download_to<F: Fn(u64, Option<u64>)>(
     url: &str,
     dest: &std::path::Path,
     expected_sha256: Option<&str>,
+    referer: Option<&str>,
     on_progress: F,
 ) -> Result<(), String> {
-    const CAP: u64 = 500 * 1024 * 1024;
+    // Large map mods can exceed 500 MB; keep the same 4 GB runaway-stream bound as updates.
+    const CAP: u64 = 4 * 1024 * 1024 * 1024;
     // SSRF guard: the URL is catalog/frontend-influenced. Downloads must be public https —
     // never a private/loopback host (no dev localhost exception for a mod download).
     crate::net::validate_outbound_url(url, false)?;
-    let resp = ureq::get(url)
-        .set("User-Agent", UA)
-        .call()
-        .map_err(|e| e.to_string())?;
+    let mut request = ureq::get(url).set("User-Agent", UA);
+    if let Some(value) = referer {
+        request = request.set("Referer", value);
+    }
+    let resp = request.call().map_err(|e| e.to_string())?;
     let total: Option<u64> = resp
         .header("Content-Length")
         .and_then(|s| s.parse().ok())
@@ -503,7 +581,7 @@ pub fn download_to<F: Fn(u64, Option<u64>)>(
             }
             done += n as u64;
             if done > CAP {
-                return Err("Download exceeds the 500 MB safety cap".to_string());
+                return Err("Download exceeds the 4 GB safety cap".to_string());
             }
             file.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             // Throttle progress events to ~1 MB steps to avoid flooding the UI.
@@ -570,7 +648,9 @@ pub(crate) fn is_catalog_image_host(url: &str) -> bool {
         .unwrap_or("")
         .to_ascii_lowercase();
     let host = host.split(':').next().unwrap_or("");
-    host.ends_with(".giants-software.com") || host.ends_with(".githubusercontent.com")
+    host.ends_with(".giants-software.com")
+        || host.ends_with(".githubusercontent.com")
+        || host == "www.kingmods.net"
 }
 
 /// Fetch a catalog mod image in Rust and return it as a `data:` URL the webview can render
@@ -619,6 +699,22 @@ mod tests {
         );
         assert_eq!(filename_from_url("https://example.com/notazip"), None);
         assert_eq!(filename_from_url("https://example.com/.zip"), None);
+    }
+
+    #[test]
+    fn modhub_zip_allowlist_is_exact() {
+        assert!(is_modhub_zip(
+            &url::Url::parse(
+                "https://cdn26.giants-software.com/modHub/storage/00318473/FS25_aiTracks.zip"
+            )
+            .unwrap()
+        ));
+        assert!(!is_modhub_zip(
+            &url::Url::parse("https://example.com/modHub/storage/1/FS25_bad.zip").unwrap()
+        ));
+        assert!(!is_modhub_zip(
+            &url::Url::parse("https://cdn26.giants-software.com/elsewhere/FS25_bad.zip").unwrap()
+        ));
     }
 
     #[test]

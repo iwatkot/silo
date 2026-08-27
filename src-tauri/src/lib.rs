@@ -12,6 +12,7 @@ pub mod fsgame;
 pub mod gamelaunch;
 pub mod github;
 pub mod icons;
+pub mod kingmods;
 pub mod logscan;
 pub mod moddesc;
 pub mod mpsync;
@@ -452,6 +453,33 @@ async fn download_update(
     .map_err(|e| e.to_string())?
 }
 
+/// Resolve a catalog source at install time, then pass it through the same identity check,
+/// backup, in-place hardlink-preserving write, and rollback used by GitHub updates.
+#[tauri::command]
+async fn download_catalog_update(
+    app: tauri::AppHandle,
+    path: String,
+    catalog_id: String,
+    source: String,
+) -> Result<(), String> {
+    let base = siloapi_base(&app)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        let dest = std::path::Path::new(&path);
+        paths::no_traversal(dest)?;
+        paths::ensure_write_under(&allowed_roots(), dest)?;
+        let resolved = siloapi::resolve_download(&base, &catalog_id, Some(&source))?;
+        github::download_zip_with_options(
+            &resolved.url,
+            None,
+            resolved.referer.as_deref(),
+            resolved.expected_sha256.as_deref(),
+            dest,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 // ── SiloAPI (mod browser / discovery) ──
 
 fn siloapi_base(app: &tauri::AppHandle) -> Result<String, String> {
@@ -482,6 +510,25 @@ fn siloapi_set_base(app: tauri::AppHandle, base: String) -> Result<(), String> {
     )
 }
 
+#[tauri::command]
+fn kingmods_status(app: tauri::AppHandle) -> Result<kingmods::Status, String> {
+    let conn = db::open(&db_path(&app)?)?;
+    Ok(kingmods::status(&conn))
+}
+
+#[tauri::command]
+fn kingmods_set_enabled(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let conn = db::open(&db_path(&app)?)?;
+    kingmods::set_enabled(&conn, enabled)
+}
+
+#[tauri::command]
+fn kingmods_clear_cache(app: tauri::AppHandle) -> Result<kingmods::Status, String> {
+    let conn = db::open(&db_path(&app)?)?;
+    kingmods::clear_cache(&conn)?;
+    Ok(kingmods::status(&conn))
+}
+
 // Mirrors siloapi::browse's filter set; flat args keep the invoke() call shape simple.
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -496,17 +543,63 @@ async fn browse_mods(
     offset: Option<u32>,
 ) -> Result<siloapi::BrowsePage, String> {
     let base = siloapi_base(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        siloapi::browse(
+    let db = db_path(&app)?;
+    tauri::async_runtime::spawn_blocking(move || -> Result<siloapi::BrowsePage, String> {
+        let tags = tags.unwrap_or_default();
+        let limit = limit.unwrap_or(40);
+        let offset = offset.unwrap_or(0);
+        let local_eligible = query.as_deref().is_some_and(|q| !q.trim().is_empty())
+            && category
+                .as_deref()
+                .map(|v| v.trim().is_empty())
+                .unwrap_or(true)
+            && tags.is_empty()
+            && available_by.is_none();
+        let local = if local_eligible {
+            let mut conn = db::open(&db)?;
+            // A KingMods outage must not take the global SiloAPI browse page down.
+            kingmods::search(&mut conn, query.as_deref().unwrap_or_default()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        let local_total = local.len() as u32;
+        let local_page: Vec<_> = local
+            .into_iter()
+            .skip(offset as usize)
+            .take(limit as usize)
+            .collect();
+        let remaining = limit.saturating_sub(local_page.len() as u32);
+        let remote_offset = offset.saturating_sub(local_total);
+
+        // If local results fill the page, fetch one remote row only to retain an accurate
+        // combined total; don't append it until the next page reaches the remote segment.
+        let remote_limit = remaining.max(1);
+        match siloapi::browse(
             &base,
             query.as_deref(),
             category.as_deref(),
             sort.as_deref(),
-            &tags.unwrap_or_default(),
+            &tags,
             available_by,
-            limit.unwrap_or(40),
-            offset.unwrap_or(0),
-        )
+            remote_limit,
+            remote_offset,
+        ) {
+            Ok(remote) => {
+                let mut mods = local_page;
+                if remaining > 0 {
+                    mods.extend(remote.mods.into_iter().take(remaining as usize));
+                }
+                Ok(siloapi::BrowsePage {
+                    mods,
+                    total: local_total as u64 + remote.total,
+                })
+            }
+            Err(_) if !local_page.is_empty() => Ok(siloapi::BrowsePage {
+                mods: local_page,
+                total: local_total as u64,
+            }),
+            Err(error) => Err(error),
+        }
     })
     .await
     .map_err(|e| e.to_string())?
@@ -527,6 +620,15 @@ async fn siloapi_mod_detail(
     app: tauri::AppHandle,
     id: String,
 ) -> Result<siloapi::BrowseMod, String> {
+    if id.starts_with("kingmods:") {
+        let db = db_path(&app)?;
+        return tauri::async_runtime::spawn_blocking(move || {
+            let mut conn = db::open(&db)?;
+            kingmods::detail(&mut conn, &id)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+    }
     let base = siloapi_base(&app)?;
     tauri::async_runtime::spawn_blocking(move || siloapi::detail(&base, &id))
         .await
@@ -633,6 +735,7 @@ async fn install_remote_mod(
             &resolved.url,
             &dest,
             resolved.expected_sha256.as_deref(),
+            resolved.referer.as_deref(),
             |done, total| {
                 let _ = emitter.emit(
                     "install:progress",
@@ -665,6 +768,8 @@ struct CatalogUpdate {
     has_update: bool,
     download_url: Option<String>,
     source: Option<String>,
+    catalog_id: Option<String>,
+    source_url: Option<String>,
 }
 
 /// Check the whole library against the SiloAPI catalog in one request (by tech name),
@@ -676,15 +781,17 @@ async fn catalog_check_updates(
     mods: Vec<LocalMod>,
 ) -> Result<Vec<CatalogUpdate>, String> {
     let base = siloapi_base(&app)?;
+    let db = db_path(&app)?;
     tauri::async_runtime::spawn_blocking(move || -> Result<Vec<CatalogUpdate>, String> {
         let names: Vec<String> = mods.iter().map(|m| m.tech_name.clone()).collect();
-        let results = siloapi::lookup(&base, &names)?;
+        let results = siloapi::lookup(&base, &names).unwrap_or_default();
         let by_tech: std::collections::HashMap<&str, &siloapi::LookupResult> = results
             .iter()
             .filter_map(|r| r.tech_name.as_deref().map(|t| (t, r)))
             .collect();
 
-        let mut out = Vec::new();
+        let mut out: std::collections::HashMap<String, CatalogUpdate> =
+            std::collections::HashMap::new();
         for m in &mods {
             let Some(r) = by_tech.get(m.tech_name.as_str()) else {
                 continue;
@@ -694,15 +801,76 @@ async fn catalog_check_updates(
                 .latest_version
                 .as_deref()
                 .is_some_and(|latest| github::is_newer(latest, &current));
-            out.push(CatalogUpdate {
-                tech_name: m.tech_name.clone(),
-                latest: r.latest_version.clone(),
-                has_update,
-                download_url: r.download.as_ref().map(|d| d.url.clone()),
-                source: r.download.as_ref().map(|d| d.source.clone()),
-            });
+            let mut source = r.download.as_ref().map(|d| d.source.clone());
+            let mut source_url = None;
+            // A lookup row intentionally has no ModHub download pointer. Resolve just the
+            // update rows that need it so the client can offer a direct official install.
+            if has_update && r.download.is_none() {
+                if let Ok(detail) = siloapi::detail(&base, &r.id) {
+                    if let Some(modhub) = detail
+                        .sources
+                        .iter()
+                        .find(|s| s.source.eq_ignore_ascii_case("modhub"))
+                    {
+                        source = Some("modhub".to_string());
+                        source_url = Some(modhub.source_url.clone());
+                    }
+                }
+            }
+            out.insert(
+                m.tech_name.clone(),
+                CatalogUpdate {
+                    tech_name: m.tech_name.clone(),
+                    latest: r.latest_version.clone(),
+                    has_update,
+                    download_url: r.download.as_ref().map(|d| d.url.clone()),
+                    source,
+                    catalog_id: Some(r.id.clone()),
+                    source_url,
+                },
+            );
         }
-        Ok(out)
+
+        let mut conn = db::open(&db)?;
+        for item in kingmods::updates_for(&mut conn, &names)? {
+            let (Some(tech_name), Some(latest)) =
+                (item.tech_name.clone(), item.latest_version.clone())
+            else {
+                continue;
+            };
+            let Some(local) = mods
+                .iter()
+                .find(|m| m.tech_name.eq_ignore_ascii_case(&tech_name))
+            else {
+                continue;
+            };
+            let has_update = github::is_newer(&latest, local.version.as_deref().unwrap_or(""));
+            let should_replace = out
+                .get(&local.tech_name)
+                .and_then(|row| row.latest.as_deref())
+                .map(|known| github::is_newer(&latest, known))
+                .unwrap_or(true);
+            if should_replace {
+                out.insert(
+                    local.tech_name.clone(),
+                    CatalogUpdate {
+                        tech_name: local.tech_name.clone(),
+                        latest: Some(latest),
+                        has_update,
+                        download_url: None,
+                        source: Some("kingmods".to_string()),
+                        catalog_id: Some(item.id),
+                        source_url: item.page_url,
+                    },
+                );
+            }
+        }
+        // Preserve the library's order; HashMap iteration would make the Updates panel jump
+        // around between checks.
+        Ok(mods
+            .iter()
+            .filter_map(|m| out.remove(&m.tech_name))
+            .collect())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1198,13 +1366,16 @@ fn build_collection_entries(
                 .map(|lm| lm.manifest_hash);
             let hit = by_tech.get(m.tech_name.as_str());
             let dl = hit.and_then(|r| r.download.as_ref());
+            let source = dl
+                .map(|d| d.source.clone())
+                .or_else(|| hit.map(|_| "modhub".to_string()));
             collection::CollectionMod {
                 tech_name: m.tech_name.clone(),
                 version: m.version.clone(),
-                source: dl.map(|d| d.source.clone()),
+                source,
                 source_url: None,
                 manifest_hash,
-                installable: hit.map(|_| dl.is_some()),
+                installable: hit.map(|_| true),
                 catalog_id: hit.map(|r| r.id.clone()),
             }
         })
@@ -1538,8 +1709,7 @@ struct PlanRow {
 }
 
 /// A read-only preview of importing a shared collection: what you already have, what's a
-/// different version, what Silo can install for you (a directly-downloadable source), and
-/// what you'll need to fetch yourself (ModHub gates downloads) or that isn't catalogued.
+/// different version, what Silo can install for you, and what isn't catalogued.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ImportPlan {
@@ -1598,6 +1768,7 @@ async fn collection_import_preview(
             let installable_source = hit
                 .and_then(|r| r.download.as_ref())
                 .map(|d| d.source.clone())
+                .or_else(|| hit.map(|_| "modhub".to_string()))
                 .or_else(|| m.source.clone());
             let row = |installed_version: Option<String>| PlanRow {
                 tech_name: m.tech_name.clone(),
@@ -1619,12 +1790,9 @@ async fn collection_import_preview(
                     }
                 }
                 None => {
-                    let installable = hit.is_some_and(|r| r.download.is_some());
+                    let installable = hit.is_some();
                     if installable {
                         plan.will_install.push(row(None));
-                    } else if hit.is_some() {
-                        // In the catalog, but no direct download (ModHub gates it).
-                        plan.open_page.push(row(None));
                     } else {
                         plan.unresolved.push(row(None));
                     }
@@ -1673,8 +1841,8 @@ struct ApplyProgress {
 
 /// Import a shared collection: download every directly-installable mod that's missing,
 /// verify each against the version the collection pinned, and save the whole set as a
-/// loadout. Mods that must be fetched from ModHub (or aren't catalogued) are recorded
-/// but never faked — the loadout still lists them so it completes once the user grabs them.
+/// loadout. Mods that aren't catalogued are recorded but never faked — the loadout still
+/// lists them so it completes once the user obtains them.
 ///
 /// Every download reuses the same guarded path as a Browse install (basename check, stream
 /// to `.part`, archive + identity validation, skip-if-present) — no new file-write surface.
@@ -1769,6 +1937,7 @@ async fn collection_apply(
                         &resolved.url,
                         &dest,
                         resolved.expected_sha256.as_deref(),
+                        resolved.referer.as_deref(),
                         |_done, _total| {},
                     ) {
                         Ok(()) => {
@@ -1790,14 +1959,16 @@ async fn collection_apply(
                         }
                     }
                 }
-                // No direct download (ModHub gates it) — leave it for the user.
+                // The source couldn't provide a valid direct archive — leave it for the user.
                 Err(_) => {
                     rows.push(ApplyRow {
                         tech_name: m.tech_name.clone(),
                         filename: None,
                         status: "skipped".into(),
                         verdict: None,
-                        detail: Some("Download-gated — get it from its page.".into()),
+                        detail: Some(
+                            "Could not install automatically — get it from its page.".into(),
+                        ),
                     });
                 }
             }
@@ -2087,8 +2258,12 @@ pub fn run() {
             gh_watch,
             gh_logout,
             download_update,
+            download_catalog_update,
             siloapi_status,
             siloapi_set_base,
+            kingmods_status,
+            kingmods_set_enabled,
+            kingmods_clear_cache,
             browse_mods,
             siloapi_facets,
             siloapi_stats,

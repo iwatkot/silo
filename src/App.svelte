@@ -31,7 +31,9 @@
     checkModUpdate,
     catalogCheckUpdates,
     catalogLibraryTags,
+    downloadCatalogUpdate,
     downloadUpdate,
+    openExternal,
     saveTextFile,
     userDirPath,
     bisectSnapshotGet,
@@ -989,6 +991,8 @@
           hasUpdate: c.hasUpdate,
           assetUrl: c.downloadUrl,
           source: c.source ?? undefined,
+          catalogId: c.catalogId,
+          sourceUrl: c.sourceUrl,
         });
       }
       updateResults = [...rows.values()];
@@ -1022,10 +1026,19 @@
   }
 
   async function installFromRow(row: UpdateRow) {
-    if (!row.assetUrl) return;
+    if (row.source === "kingmods" && row.sourceUrl) {
+      try {
+        await openExternal(row.sourceUrl);
+      } catch (e) {
+        errorMsg = String(e);
+      }
+      return;
+    }
+    if (!row.assetUrl && (!row.catalogId || !row.source)) return;
     busy = `Installing ${row.title}…`;
     try {
-      await downloadUpdate(row.path, row.assetUrl);
+      if (row.assetUrl) await downloadUpdate(row.path, row.assetUrl);
+      else await downloadCatalogUpdate(row.path, row.catalogId!, row.source!);
       updateResults = updateResults.map((r) =>
         r.techName === row.techName ? { ...r, hasUpdate: false, current: r.latest } : r,
       );

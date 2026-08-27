@@ -1,19 +1,63 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { GameInfo } from "../../types";
-  import { openFolder, secretStorageSecure } from "../../api";
+  import {
+    kingmodsClearCache,
+    kingmodsSetEnabled,
+    kingmodsStatus,
+    openFolder,
+    secretStorageSecure,
+  } from "../../api";
   import GitHubAuth from "../GitHubAuth.svelte";
 
   // When the OS keychain is unavailable, connecting an account falls back to storing the
   // token in the local DB unencrypted — warn before the user connects rather than silently.
   let keychainOk = $state(true);
+  let kingmodsEnabled = $state(false);
+  let kingmodsCached = $state(0);
+  let kingmodsBusy = $state(false);
+  let kingmodsError = $state<string | null>(null);
   onMount(async () => {
     try {
       keychainOk = await secretStorageSecure();
     } catch {
       keychainOk = true; // don't cry wolf if the probe itself errors
     }
+    try {
+      const status = await kingmodsStatus();
+      kingmodsEnabled = status.enabled;
+      kingmodsCached = status.cachedMods;
+    } catch {
+      // Optional provider; leave it off if status can't be read.
+    }
   });
+
+  async function toggleKingMods() {
+    kingmodsBusy = true;
+    kingmodsError = null;
+    try {
+      const enabled = !kingmodsEnabled;
+      await kingmodsSetEnabled(enabled);
+      kingmodsEnabled = enabled;
+    } catch (e) {
+      kingmodsError = String(e);
+    } finally {
+      kingmodsBusy = false;
+    }
+  }
+
+  async function clearKingMods() {
+    kingmodsBusy = true;
+    kingmodsError = null;
+    try {
+      const status = await kingmodsClearCache();
+      kingmodsCached = status.cachedMods;
+    } catch (e) {
+      kingmodsError = String(e);
+    } finally {
+      kingmodsBusy = false;
+    }
+  }
 
   let {
     theme,
@@ -137,6 +181,36 @@
   <div class="set-section">
     <div class="set-label">GitHub account</div>
     <GitHubAuth />
+  </div>
+
+  <div class="set-section">
+    <div class="set-row">
+      <div>
+        <div class="set-label">Local KingMods search</div>
+        <div class="set-hint">
+          Add KingMods results when you search Browse. Silo fetches one result page on demand
+          and stores those records locally; it never crawls the full catalog.
+        </div>
+      </div>
+      <button
+        class="switch"
+        class:on={kingmodsEnabled}
+        role="switch"
+        aria-checked={kingmodsEnabled}
+        aria-label="Local KingMods search"
+        disabled={kingmodsBusy}
+        onclick={toggleKingMods}
+      >
+        <span class="knob"></span>
+      </button>
+    </div>
+    <div class="set-row kingmods-cache">
+      <span class="set-hint">{kingmodsCached.toLocaleString()} cached mod records</span>
+      <button class="set-link" onclick={clearKingMods} disabled={kingmodsBusy || kingmodsCached === 0}>
+        Clear cache
+      </button>
+    </div>
+    {#if kingmodsError}<div class="set-error">{kingmodsError}</div>{/if}
   </div>
 
   <div class="set-section">
@@ -302,6 +376,19 @@
   }
   .set-link:hover {
     text-decoration: underline;
+  }
+  .set-link:disabled {
+    opacity: 0.5;
+    cursor: default;
+    text-decoration: none;
+  }
+  .kingmods-cache .set-hint {
+    margin: 0;
+  }
+  .set-error {
+    margin-top: 7px;
+    color: var(--danger);
+    font-size: 12px;
   }
   .seg {
     display: flex;

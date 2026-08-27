@@ -323,6 +323,15 @@ export function downloadUpdate(path: string, assetUrl: string): Promise<void> {
   return invoke("download_update", { path, assetUrl });
 }
 
+/** Resolve and install an update from a catalog source (including official ModHub). */
+export function downloadCatalogUpdate(
+  path: string,
+  catalogId: string,
+  source: string,
+): Promise<void> {
+  return invoke("download_catalog_update", { path, catalogId, source });
+}
+
 // ── SiloAPI (mod browser / discovery) ──
 export function siloapiStatus(): Promise<string> {
   return invoke<string>("siloapi_status");
@@ -330,6 +339,18 @@ export function siloapiStatus(): Promise<string> {
 
 export function siloapiSetBase(base: string): Promise<void> {
   return invoke("siloapi_set_base", { base });
+}
+
+export function kingmodsStatus(): Promise<import("./types").KingModsStatus> {
+  return invoke("kingmods_status");
+}
+
+export function kingmodsSetEnabled(enabled: boolean): Promise<void> {
+  return invoke("kingmods_set_enabled", { enabled });
+}
+
+export function kingmodsClearCache(): Promise<import("./types").KingModsStatus> {
+  return invoke("kingmods_clear_cache");
 }
 
 export function browseMods(opts: {

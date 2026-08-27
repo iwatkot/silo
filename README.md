@@ -48,7 +48,8 @@ is the management layer the game left out.
   and names the mod at fault.
 - **Conflict detection** — duplicate active maps (an instant crash), plus colliding
   filltypes, vehicle types and scripts across your active set.
-- **Cross-source catalog** — one record per mod aggregating ModHub + GitHub,
+- **Cross-source catalog** — one record per mod aggregating ModHub + GitHub, plus an
+  optional local KingMods search provider that caches only the result pages you request,
   with the latest version found across all of them. See the
   [verified catalog page](https://silo.hllmr.com/trust/) or
   [browse it live](https://silo.hllmr.com/browse/); it's served by the public
@@ -62,6 +63,9 @@ is the management layer the game left out.
 - **Loadouts & projection** — curate profiles and project only the active set into the
   game's flat folder at launch, via symlink/junction. Organizing files your zips into a
   reversible local archive; Flatten puts everything back.
+- **Safe installs and updates** — install official ModHub downloads directly; Silo resolves
+  the current GIANTS CDN link, validates the archive, preserves a backup during updates,
+  and rolls back a failed replacement. Third-party gated hosts still open in your browser.
 - **Per-source actions** — star a repo on GitHub, rate on ModHub, all
   through *your own* accounts. Silo just opens the door; your credentials stay yours.
 - **Multiplayer sync**, a **filltype-compatibility bridge generator**, **savegame backup**,
@@ -89,7 +93,8 @@ npm run tauri:build   # produce an installer in src-tauri/target/release/bundle/
   The hosted catalog (SiloAPI) is a separate service.
 - **No telemetry, no account** — Silo hits the network only for catalog search, update and
   integrity checks, cover images, and the source actions you choose, sending just what those
-  need (search terms; mod IDs and versions). No telemetry, no analytics; your saves, mod
+  need (search terms; mod IDs and versions). Optional KingMods search is off by default and
+  stores only your on-demand results in your local Silo database. No telemetry or analytics; your saves, mod
   files and notes never leave your machine.
 - **Reversible, and it owns what it touches** — it files your mods into a local archive
   and links the active set into the game; every move is recorded and undoable, it only

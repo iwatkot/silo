@@ -83,6 +83,7 @@ pub fn open(db_path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(db_path).map_err(|e| e.to_string())?;
     conn.execute_batch(
         "PRAGMA journal_mode=WAL;
+         PRAGMA foreign_keys=ON;
          CREATE TABLE IF NOT EXISTS mod_cache (
              path      TEXT PRIMARY KEY,
              mtime_ms  INTEGER NOT NULL,
@@ -132,6 +133,40 @@ pub fn open(db_path: &Path) -> Result<Connection, String> {
              key   TEXT PRIMARY KEY,
              value TEXT NOT NULL
          );
+         -- KingMods is an opt-in, local/on-demand catalog provider. Silo stores only
+         -- records returned by searches the user actually runs; it never mirrors or
+         -- crawls the complete site.
+         CREATE TABLE IF NOT EXISTS kingmods_mod (
+             id                INTEGER PRIMARY KEY,
+             tech_name         TEXT,
+             title             TEXT NOT NULL,
+             author            TEXT,
+             description       TEXT,
+             image_url         TEXT,
+             latest_version    TEXT,
+             page_url          TEXT NOT NULL UNIQUE,
+             download_page_url TEXT,
+             downloads         INTEGER,
+             rating            REAL,
+             published_at      TEXT,
+             cached_at         INTEGER NOT NULL
+         );
+         CREATE INDEX IF NOT EXISTS idx_kingmods_mod_tech_name
+             ON kingmods_mod(tech_name);
+         CREATE TABLE IF NOT EXISTS kingmods_query (
+             query      TEXT PRIMARY KEY,
+             fetched_at INTEGER NOT NULL
+         );
+         CREATE TABLE IF NOT EXISTS kingmods_search (
+             query      TEXT NOT NULL,
+             mod_id     INTEGER NOT NULL,
+             ordinal    INTEGER NOT NULL,
+             fetched_at INTEGER NOT NULL,
+             PRIMARY KEY (query, mod_id),
+             FOREIGN KEY (mod_id) REFERENCES kingmods_mod(id) ON DELETE CASCADE
+         );
+         CREATE INDEX IF NOT EXISTS idx_kingmods_search_query
+             ON kingmods_search(query, ordinal);
          -- Provenance for projected files: when Silo writes a mod into the flat root it records
          -- the file's (size, mtime). If those still match, the file is provably Silo's own
          -- untouched projection — so it can be removed without a full content-hash. A file the
