@@ -238,17 +238,32 @@ pub fn is_github_host(url: &str) -> bool {
 /// truncated and re-filled — so an active hardlink projection reflects the update
 /// automatically. The `.part` temp file is always cleaned up.
 pub fn download_zip(url: &str, token: Option<&str>, dest: &std::path::Path) -> Result<(), String> {
+    download_zip_with_options(url, token, None, None, dest)
+}
+
+/// Source-aware variant used by catalog updates. `referer` is required by the official
+/// ModHub CDN; `expected_sha256` pins the archive to SiloAPI's canonical build when known.
+pub fn download_zip_with_options(
+    url: &str,
+    token: Option<&str>,
+    referer: Option<&str>,
+    expected_sha256: Option<&str>,
+    dest: &std::path::Path,
+) -> Result<(), String> {
     let mut req = ureq::get(url).set("User-Agent", UA);
     // Attach the token ONLY to GitHub hosts. Public release assets don't need it anyway;
     // this guarantees the credential never travels to a non-GitHub URL.
     if let Some(t) = token.filter(|_| is_github_host(url)) {
         req = req.set("Authorization", &format!("Bearer {t}"));
     }
+    if let Some(value) = referer {
+        req = req.set("Referer", value);
+    }
     let resp = req.call().map_err(|e| e.to_string())?;
 
     let part = dest.with_extension("zip.part");
     let _ = std::fs::remove_file(&part); // clear any stale temp from a prior run
-    let result = stream_install(resp, &part, dest);
+    let result = stream_install(resp, &part, dest, expected_sha256);
     let _ = std::fs::remove_file(&part); // always clean up, success or failure
     result
 }
@@ -320,6 +335,7 @@ fn stream_install(
     resp: ureq::Response,
     part: &std::path::Path,
     dest: &std::path::Path,
+    expected_sha256: Option<&str>,
 ) -> Result<(), String> {
     // 4 GB bounds a runaway/hostile stream without rejecting a legitimately large map mod
     // the way the old in-memory buffer's 500 MB cap did.
@@ -334,6 +350,15 @@ fn stream_install(
             return Err(format!("update exceeds the {MAX}-byte size limit"));
         }
         out.sync_all().map_err(|e| e.to_string())?;
+    }
+
+    if let Some(expected) = expected_sha256.filter(|value| !value.trim().is_empty()) {
+        let got = crate::provenance::sha256_file(part)?;
+        if !got.eq_ignore_ascii_case(expected.trim()) {
+            return Err(format!(
+                "downloaded archive failed its catalog SHA-256 check (expected {expected}, got {got})"
+            ));
+        }
     }
 
     // 2. Validate the completed archive opens (central directory intact) — a truncated or

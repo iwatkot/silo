@@ -102,6 +102,21 @@ Decoded icons cached as PNG files under the app data dir (referenced by
 `icon_ref`), **not** as base64 blobs in SQLite rows (it bloats rows and the IPC
 payload).
 
+## Catalog providers and downloads
+
+SiloAPI remains the canonical global catalog. KingMods is a separate, opt-in local
+provider: the Rust client fetches one server-rendered search page only when the user
+submits a non-empty Browse query, parses it with `scraper`, and stores the discovered
+records plus query timestamps in SQLite. Opening a result enriches that one record.
+Update checks refresh only cached records already mapped to installed technical names.
+There is no background or whole-site crawl, and stale query records are the offline fallback.
+
+Official ModHub pages are resolved client-side. The resolver accepts only HTTPS
+`farming-simulator.com/mod.php` pages and only GIANTS CDN ZIPs under `/modHub/storage/`.
+The page URL is supplied as the CDN `Referer`. New installs use the streamed archive
+validator; replacements additionally use the common identity check, backup, in-place
+hardlink-preserving write, and rollback pipeline.
+
 ## The projection engine (the delicate part)
 
 At launch, project the active profile into the primary game `mods/` folder:

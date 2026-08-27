@@ -50,6 +50,9 @@ image_dds = "0.7"
 base64 = "0.22"
 rusqlite = { version = "0.32", features = ["bundled"] }
 ureq = { version = "2", features = ["json"] }
+# Server-rendered catalog pages (KingMods search/detail and ModHub download links).
+# Keeping HTML parsing in Rust avoids webview CORS/CSP exceptions and brittle regexes.
+scraper = "0.20"
 # URL parsing for the outbound-request SSRF guard (already in the tree via ureq).
 url = "2"
 # OS credential store for tokens (Windows Credential Manager / macOS Keychain / Linux

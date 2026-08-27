@@ -231,8 +231,8 @@ export interface PollResult {
 
 // ── SiloAPI (mod browser) ──
 
-/** One place a mod can be got from. The API decides `installable` — ModHub's CDN
- *  blocks direct downloads, so those open their site instead. */
+/** One place a mod can be obtained. Silo augments the API flag for sources such as
+ *  official ModHub downloads that the desktop client can safely resolve itself. */
 export interface ModSourceOption {
   source: string;
   sourceUrl: string;
@@ -309,6 +309,13 @@ export interface CatalogUpdate {
   hasUpdate: boolean;
   downloadUrl: string | null;
   source: string | null;
+  catalogId: string | null;
+  sourceUrl: string | null;
+}
+
+export interface KingModsStatus {
+  enabled: boolean;
+  cachedMods: number;
 }
 
 /** The detail record is a BrowseMod plus its registrations; sources are the same shape. */
@@ -387,7 +394,7 @@ export interface ImportPlan {
   author: string | null;
   /** Silo can download these directly (a GitHub-style installable source). */
   willInstall: ImportPlanRow[];
-  /** In the catalog but download-gated (ModHub) — get them from their page. */
+  /** In the catalog but still download-gated — get them from their page. */
   openPage: ImportPlanRow[];
   /** Already in your library at a matching (or unpinned) version. */
   alreadyPresent: ImportPlanRow[];
@@ -455,6 +462,8 @@ export interface UpdateRow {
   hasUpdate?: boolean;
   assetUrl?: string | null;
   source?: string;
+  catalogId?: string | null;
+  sourceUrl?: string | null;
   error?: string;
 }
 

@@ -76,7 +76,7 @@ Reddit's site-wide guidance and most subs enforce a version of the **9:1 rule** 
 2. **Help-first participation (the ratio fuel)** — answering load-order, install, update, and "will these mods work together" questions with genuinely useful, tool-agnostic advice. Silo mentioned only when asked or clearly relevant.
 3. **Build-in-public / dev log** — honest changelog highlights, "here's what shipped in v0.2.x," roadmap, "what should I build next" polls. Feeds r/farmingsimulator lightly and r/rust/r/sveltejs occasionally.
 4. **Provenance & trust** — the moat, framed as player-protective: "how do you know a downloaded mod wasn't tampered with?" This differentiates Silo and fits r/opensource + privacy angles.
-5. **Respect-the-authors** — spotlight mod authors, clarify Silo never rehosts or cracks CDN gates (ModHub stay index-only), and that everything is reversible. Defuses the #1 objection modders will raise.
+5. **Respect-the-authors** — spotlight mod authors, clarify Silo never rehosts or cracks third-party download gates, and that everything is reversible. Official ModHub installs come directly from GIANTS with the referrer their CDN requires.
 
 ---
 
@@ -117,7 +117,7 @@ Golden rule: **participation is the floor, promotion is the exception.** When un
 ### Handling the modding community respectfully
 
 Mod authors are the load-bearing wall of FS. Get this right or the sub turns on you:
-- **Never rehost, repackage, or bypass CDN gates.** Say so explicitly. Silo's ModHub entries are index-only, open-the-page. Lead with this in any thread where an author is present.
+- **Never rehost, repackage, or bypass third-party download gates.** Say so explicitly. Official ModHub files come straight from GIANTS; gated third-party hosts still open their original page. Lead with this in any thread where an author is present.
 - **Everything is reversible** — hardlink projection, undoable writes. Say it whenever someone worries Silo "messes with my files."
 - **Credit and spotlight authors**, don't compete with them. Silo is plumbing, not a mod site.
 - **Invite authors in:** provenance verifies *their* builds against tampering — that protects their reputation. Frame it as a feature *for* authors (users can prove they're running your real build, not a virus-laced reupload).

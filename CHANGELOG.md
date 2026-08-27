@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Opt-in local KingMods search.** Browse can merge one on-demand KingMods result page into
+  SiloAPI results and cache only those discovered records in the local SQLite database. It never
+  crawls or mirrors the full catalog; stale cached results remain available if the site is down.
+  The provider and its cache can be controlled independently in Settings.
+- **Direct official ModHub installs and updates.** Silo resolves the current GIANTS-hosted ZIP
+  from the official mod page and supplies the page referrer required by the CDN.
+
+### Fixed
+
+- **ModHub updates and collection installs now use Silo's safe replacement pipeline** with ZIP
+  validation, catalog SHA-256 verification when available, identity checks, a pre-write backup,
+  hardlink-preserving replacement, and rollback on failure.
+
 ## [0.7.3] - 2026-08-12
 
 ### Removed
